@@ -64,7 +64,7 @@ func TestHandleIndex(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newServer(0, &fakeDB{repoTagsToReturn: tc.tags}, "github.somecompany.net")
+			s := newServer(0, &fakeDB{repoTagsToReturn: tc.tags})
 
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			query := request.URL.Query()

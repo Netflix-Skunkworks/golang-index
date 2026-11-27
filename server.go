@@ -21,13 +21,12 @@ type idb interface {
 }
 
 type server struct {
-	port           int
-	idb            idb
-	githubHostName string
+	port int
+	idb  idb
 }
 
-func newServer(port int, idb idb, githubHostName string) *server {
-	return &server{port: port, idb: idb, githubHostName: githubHostName}
+func newServer(port int, idb idb) *server {
+	return &server{port: port, idb: idb}
 }
 
 type module struct {

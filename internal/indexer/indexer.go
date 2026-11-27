@@ -20,9 +20,9 @@ type allOwnersStore interface {
 	StoreOwners(ctx context.Context, ownerLogins []string) error
 }
 
-// ownerLister lists all of the repository owners to index; [*github.GithubSCM]
+// OwnerLister lists all of the repository owners to index; [*github.GithubSCM]
 // satisfies it.
-type ownerLister interface {
+type OwnerLister interface {
 	Owners(ctx context.Context) ([]string, error)
 }
 
@@ -30,7 +30,7 @@ type ownerLister interface {
 // feeding new owners into the queue that [OwnerReposIndexer] drains.
 type AllOwnersIndexer struct {
 	DB     allOwnersStore
-	Lister ownerLister
+	Lister OwnerLister
 
 	// WorkCheckPeriod is the base wait between queue checks that find no work.
 	// There is only ever one all-owners work item, so most checks find nothing.

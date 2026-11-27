@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -122,6 +123,8 @@ const goLanguage = "Go"
 //
 // An owner GitHub no longer knows comes back with no repos rather than an error.
 func (scm *GithubSCM) OwnerGoRepos(ctx context.Context, ownerLogin string) ([]string, error) {
+	ctx = contextWithOwner(ctx, ownerLogin)
+
 	var names []string
 	var cursor *githubv4.String
 	for {
@@ -292,6 +295,7 @@ func (scm *GithubSCM) RepoTags(ctx context.Context, orgRepoName string) (tags []
 	if err != nil {
 		return nil, false, fmt.Errorf("RepoTags: %v", err)
 	}
+	ctx = contextWithOwner(ctx, repo.org)
 
 	variables := map[string]any{
 		"repoOrg":    githubv4.String(repo.org),
@@ -357,6 +361,7 @@ func (scm *GithubSCM) HeadCommit(ctx context.Context, orgRepoName string) (oid s
 	if err != nil {
 		return "", time.Time{}, false, fmt.Errorf("HeadCommit: %v", err)
 	}
+	ctx = contextWithOwner(ctx, repo.org)
 
 	queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -378,46 +383,54 @@ func (scm *GithubSCM) HeadCommit(ctx context.Context, orgRepoName string) (oid s
 // the given ref (a tag or commit). found is false, with a nil error, when the
 // repo has no such go.mod: that's a 404, which is common enough that we don't
 // treat it as an error or log it.
+//
+// The content comes from the REST contents API rather than the raw endpoint,
+// which a proxy fronting several GitHub hosts doesn't route to every host.
 func (scm *GithubSCM) GoMod(ctx context.Context, orgRepoName, ref, subdir string) (content []byte, found, retryable bool, err error) {
 	repo, err := newRepo(orgRepoName)
 	if err != nil {
 		return nil, false, false, fmt.Errorf("GoMod: %v", err)
 	}
+	ctx = contextWithOwner(ctx, repo.org)
 
 	goModPath := "go.mod"
 	if subdir != "" {
 		goModPath = subdir + "/go.mod"
 	}
 
+	queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
 	request, err := http.NewRequestWithContext(
-		ctx,
+		queryCtx,
 		http.MethodGet,
-		fmt.Sprintf("%s/raw/%s/%s/%s/%s", scm.baseURL, repo.org, repo.name, ref, goModPath),
+		fmt.Sprintf("%s/api/v3/repos/%s/%s/contents/%s?ref=%s", scm.baseURL, repo.org, repo.name, goModPath, url.QueryEscape(ref)),
 		nil,
 	)
 	if err != nil {
-		return nil, false, false, fmt.Errorf("error building raw github API request: %v", err)
+		return nil, false, false, fmt.Errorf("error building go.mod request for %s: %v", repo.fullName(), err)
 	}
+	request.Header.Set("Accept", "application/vnd.github.raw")
 
 	resp, err := scm.httpClient.Do(request)
 	if err != nil {
-		return nil, false, true, fmt.Errorf("error querying raw github API for go.mod contents: %v", err)
+		return nil, false, true, fmt.Errorf("error querying go.mod of %s at %s: %w", repo.fullName(), ref, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == 404 {
+	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, false, nil
 	}
 	if repoAccessDenied(resp) {
-		return nil, false, false, fmt.Errorf("access to %s denied by the raw github API", repo.fullName())
+		return nil, false, false, fmt.Errorf("access to %s denied by the contents API", repo.fullName())
 	}
-	if resp.StatusCode != 200 {
-		return nil, false, true, fmt.Errorf("unexpected status code from raw github API. Status code: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, true, fmt.Errorf("unexpected status code querying go.mod of %s at %s. Status code: %d", repo.fullName(), ref, resp.StatusCode)
 	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, false, true, fmt.Errorf("error reading raw github API response: %v", err)
+		return nil, false, true, fmt.Errorf("error reading go.mod of %s at %s: %v", repo.fullName(), ref, err)
 	}
 
 	return bodyBytes, true, false, nil
@@ -440,6 +453,7 @@ func (scm *GithubSCM) ModuleDirs(ctx context.Context, orgRepoName, ref string) (
 	if err != nil {
 		return nil, false, fmt.Errorf("ModuleDirs: %v", err)
 	}
+	ctx = contextWithOwner(ctx, repo.org)
 
 	queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()

@@ -14,12 +14,16 @@ import (
 	"github.com/Netflix-Skunkworks/golang-index/internal/db"
 	"github.com/Netflix-Skunkworks/golang-index/internal/github"
 	"github.com/Netflix-Skunkworks/golang-index/internal/indexer"
+	"github.com/Netflix-Skunkworks/golang-index/internal/owners"
 	"golang.org/x/sync/errgroup"
 )
 
 var port = flag.Int("port", 8081, "port to listen on")
 var githubHostName = flag.String("githubHostName", "", "github host to query. should be your enterprise host - ex: github.mycompany.net")
 var githubBaseURL = flag.String("githubBaseURL", "", "base URL for API and raw requests, e.g. https://gitproxy.mycompany.net to route through a proxy. defaults to https://<githubHostName>. module paths and repo URLs always use -githubHostName")
+
+var githubOwnersURL = flag.String("githubOwnersURL", "", "URL serving a JSON array of owner logins to index, optionally as objects {\"login\": ..., \"headers\": {...}}. when set, the host is not enumerated for owners")
+var githubOwnersRefreshPeriod = flag.Duration("githubOwnersRefreshPeriod", 15*time.Minute, "how often to re-fetch -githubOwnersURL for the per-owner headers, independently of owner re-indexing")
 
 var githubAuthToken = flag.String("githubAuthToken", "", "github personal access token. alternative to -githubTLSClientCertFile/-githubTLSClientKeyFile")
 var githubTLSClientCertFile = flag.String("githubTLSClientCertFile", "", "client certificate for mutual-TLS auth to the github host. alternative to -githubAuthToken")
@@ -56,6 +60,28 @@ func main() {
 
 	ctx := context.Background()
 
+	var ownerSource *owners.Source
+	if *githubOwnersURL != "" {
+		slog.Info("fetching owners from a remote source", "url", *githubOwnersURL)
+		ownerSource = owners.New(*githubOwnersURL)
+
+		loadCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		err := ownerSource.Load(loadCtx, 15*time.Second)
+		cancel()
+		if err != nil {
+			slog.Error(err.Error())
+			os.Exit(1)
+		}
+
+		httpClient = github.OwnerHeaderClient(httpClient, ownerSource.Headers)
+	}
+
+	baseURL := *githubBaseURL
+	if baseURL == "" {
+		baseURL = fmt.Sprintf("https://%s", *githubHostName)
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
 	pgUsername, pgPassword, pgHost, pgPort, pgDbname, err := postgresDetails()
 	if err != nil {
 		slog.Error(err.Error())
@@ -67,26 +93,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	baseURL := *githubBaseURL
-	if baseURL == "" {
-		baseURL = fmt.Sprintf("https://%s", *githubHostName)
-	}
-	baseURL = strings.TrimRight(baseURL, "/")
-
 	githubSCM := github.NewEnterpriseSCM(baseURL, httpClient)
 
-	server := newServer(*port, idb, *githubHostName)
+	var ownerLister indexer.OwnerLister = githubSCM
+	if ownerSource != nil {
+		ownerLister = ownerSource
+	}
+
+	server := newServer(*port, idb)
 
 	grp, grpCtx := errgroup.WithContext(ctx)
 
 	allOwnersIndexer := &indexer.AllOwnersIndexer{
 		DB:              idb,
-		Lister:          githubSCM,
+		Lister:          ownerLister,
 		WorkCheckPeriod: *allOwnersReindexWorkCheckPeriod,
 		ReindexTTL:      *allOwnersReindexTTL,
 		ReindexPeriod:   *allOwnersReindexPeriod,
 	}
 	grp.Go(func() error { return allOwnersIndexer.Run(grpCtx) })
+
+	if ownerSource != nil {
+		go ownerSource.Run(grpCtx, *githubOwnersRefreshPeriod)
+	}
 
 	for workerID := range *ownerReposReindexingWorkers {
 		ownerReposIndexer := &indexer.OwnerReposIndexer{
