@@ -41,7 +41,7 @@ func NewServer(repos ...*Repo) *Server {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/graphql", s.handleGraphQL)
-	mux.HandleFunc("GET /raw/{org}/{repo}/{tail...}", s.handleRaw)
+	mux.HandleFunc("GET /api/v3/repos/{org}/{repo}/contents/{path...}", s.handleContents)
 	mux.HandleFunc("GET /api/v3/repos/{org}/{repo}/git/trees/{ref...}", s.handleTrees)
 	mux.HandleFunc("GET /api/v3/users", s.handleAccounts)
 	s.handler = mux
@@ -190,16 +190,15 @@ func (s *Server) respondTags(w http.ResponseWriter, name string) {
 	}})
 }
 
-// handleRaw serves a repo file. The URL is /raw/{org}/{repo}/{ref}/{path}; since
-// the tree is ref-independent, the file is identified by matching a known path
-// against the {ref}/{path} tail (see [Repo.fileFromTail]), and the ref is ignored.
-func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
+// handleContents serves a repo file's raw content at the ref in the "ref" query
+// parameter, resolved the way [Repo.fileFromTail] resolves "{ref}/{path}".
+func (s *Server) handleContents(w http.ResponseWriter, r *http.Request) {
 	repo, ok := s.repo(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	data, ok := repo.fileFromTail(r.PathValue("tail"))
+	data, ok := repo.fileFromTail(r.URL.Query().Get("ref") + "/" + r.PathValue("path"))
 	if !ok {
 		http.NotFound(w, r)
 		return

@@ -40,6 +40,36 @@ go run . \
     -githubTLSCACertFile=/path/to/ca.pem
 ```
 
+## Choosing which owners to index
+
+By default golang-index enumerates every account on the host and indexes their
+Go repositories. That enumeration only exists on GitHub Enterprise Server; to
+index elsewhere or to index a subset of owners, serve the inventory yourself:
+
+```sh
+go run . \
+    -githubHostName=github.mycompany.net \
+    -githubAuthToken=... \
+    -githubOwnersURL=https://inventory.mycompany.net/github-owners
+```
+
+The URL serves a JSON array of owner entries, re-fetched every indexing
+pass. Each entry names the headers requests concerning that owner should
+carry, for a proxy in front of GitHub that routes or authenticates per
+request:
+
+```json
+[
+  {"login": "myorg", "headers": {"x-gitproxy-organization": "myorg"}},
+  {"login": "otherorg", "headers": {"x-gitproxy-organization": "otherorg", "x-gitproxy-host": "ghe2"}}
+]
+```
+
+Owners whose requests need no headers simply omit the `headers` field.
+Typical uses: the proxy picks credentials per organization from an
+organization header, and routes owners that live on another GitHub host (say
+during a migration) from an additional host header on just their entries.
+
 ## Running tests
 
 Running tests requires a running Postgres, with migrations run, and providing

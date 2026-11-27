@@ -172,9 +172,13 @@ func TestHeadCommit(t *testing.T) {
 func TestGoMod(t *testing.T) {
 	const authToken = "test-token"
 	const goMod = "module go.example.com/thing\n"
+	const tracingGoMod = "module go.example.com/thing/tracing/v2\n"
 
-	server := createTestGoModServer(t, authToken, []tagResponse{{tag: "v1.0.0", goModContent: goMod}})
-	sut := NewGithubSCM(nil, server.URL, TokenClient(authToken))
+	server := createTestGoModServer(t, authToken, []tagResponse{
+		{tag: "v1.0.0", goModContent: goMod},
+		{tag: "tracing/v2.0.0", goModContent: tracingGoMod},
+	})
+	sut := NewEnterpriseSCM(server.URL, TokenClient(authToken))
 
 	t.Run("found", func(t *testing.T) {
 		content, found, _, err := sut.GoMod(t.Context(), "someorg/repo1", "v1.0.0", "")
@@ -186,6 +190,19 @@ func TestGoMod(t *testing.T) {
 		}
 		if got := string(content); got != goMod {
 			t.Errorf("GoMod content = %q, want %q", got, goMod)
+		}
+	})
+
+	t.Run("subdir at a slashed tag", func(t *testing.T) {
+		content, found, _, err := sut.GoMod(t.Context(), "someorg/repo1", "tracing/v2.0.0", "tracing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			t.Fatal("expected go.mod to be found")
+		}
+		if got := string(content); got != tracingGoMod {
+			t.Errorf("GoMod content = %q, want %q", got, tracingGoMod)
 		}
 	})
 
@@ -355,11 +372,16 @@ func createTestGoModServer(t *testing.T, authToken string, tags []tagResponse) *
 			return
 		}
 
+		if got, want := r.Header.Get("Accept"), "application/vnd.github.raw"; got != want {
+			http.Error(w, fmt.Sprintf("Accept = %q, want %q", got, want), http.StatusNotAcceptable)
+			return
+		}
+
 		for _, tag := range tags {
 			if tag.goModContent == "" {
 				continue
 			}
-			if strings.HasSuffix(r.URL.Path, "/"+goModRequestPath(tag.tag)) {
+			if r.URL.Path == "/api/v3/repos/someorg/repo1/contents/"+goModPath(tag.tag) && r.URL.Query().Get("ref") == tag.tag {
 				if _, err := w.Write([]byte(tag.goModContent)); err != nil {
 					// Can't call t.Fatal off the test goroutine, so use Errorf.
 					t.Errorf("writing go.mod for %q: %v", tag.tag, err)
@@ -375,14 +397,13 @@ func createTestGoModServer(t *testing.T, authToken string, tags []tagResponse) *
 	return server
 }
 
-// goModRequestPath is the "<ref>/<path>" part of the go.mod URL for a tag: the
-// root go.mod at "<tag>/go.mod", or the subdir go.mod at "<tag>/<subdir>/go.mod"
-// for a "<subdir>/vX.Y.Z" tag. It matches the URL GoMod builds.
-func goModRequestPath(tag string) string {
+// goModPath is the path of a tag's go.mod: "go.mod" at the root, or
+// "<subdir>/go.mod" for a "<subdir>/vX.Y.Z" tag.
+func goModPath(tag string) string {
 	if i := strings.LastIndex(tag, "/"); i >= 0 {
-		return tag + "/" + tag[:i] + "/go.mod"
+		return tag[:i] + "/go.mod"
 	}
-	return tag + "/go.mod"
+	return "go.mod"
 }
 
 // hostRepos is a fake GitHub Enterprise host: it answers the accounts listing over
