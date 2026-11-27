@@ -114,7 +114,7 @@ func main() {
 	grp.Go(func() error { return allOwnersIndexer.Run(grpCtx) })
 
 	if ownerSource != nil {
-		grp.Go(func() error { return ownerSource.Run(grpCtx, *githubOwnersRefreshPeriod) })
+		go ownerSource.Run(grpCtx, *githubOwnersRefreshPeriod)
 	}
 
 	for workerID := range *ownerReposReindexingWorkers {

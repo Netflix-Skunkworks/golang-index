@@ -12,7 +12,7 @@ import (
 
 func TestSource(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`[{"login": "myorg"}, {"login": "otherorg", "headers": {"x-host": "ghec"}}]`))
+		writeBody(t, w, `[{"login": "myorg"}, {"login": "otherorg", "headers": {"x-host": "ghec"}}]`)
 	}))
 	defer srv.Close()
 
@@ -39,7 +39,7 @@ func TestSource(t *testing.T) {
 
 func TestHeadersIgnoresCase(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`[{"login": "OtherOrg", "headers": {"x-host": "ghec"}}]`))
+		writeBody(t, w, `[{"login": "OtherOrg", "headers": {"x-host": "ghec"}}]`)
 	}))
 	defer srv.Close()
 
@@ -71,7 +71,7 @@ func TestLoadRetriesUntilAvailable(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		w.Write([]byte(`[{"login": "otherorg", "headers": {"x-host": "ghec"}}]`))
+		writeBody(t, w, `[{"login": "otherorg", "headers": {"x-host": "ghec"}}]`)
 	}))
 	defer srv.Close()
 
@@ -102,7 +102,7 @@ func TestRunRefreshesHeaders(t *testing.T) {
 	var host atomic.Value
 	host.Store("ghes")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`[{"login": "otherorg", "headers": {"x-host": "` + host.Load().(string) + `"}}]`))
+		writeBody(t, w, `[{"login": "otherorg", "headers": {"x-host": "`+host.Load().(string)+`"}}]`)
 	}))
 	defer srv.Close()
 
@@ -118,5 +118,13 @@ func TestRunRefreshesHeaders(t *testing.T) {
 			t.Fatalf("Headers(otherorg)[x-host] = %q after 1s of Run, want %q", src.Headers("otherorg")["x-host"], "ghec")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func writeBody(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	if _, err := w.Write([]byte(body)); err != nil {
+		// Can't call t.Fatal off the test goroutine, so use Errorf.
+		t.Errorf("writing response: %v", err)
 	}
 }

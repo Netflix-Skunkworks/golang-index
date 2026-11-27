@@ -95,14 +95,14 @@ func (s *Source) Load(ctx context.Context, retry time.Duration) error {
 
 // Run refreshes the headers every period until ctx is done. A failed refresh
 // keeps the previous headers.
-func (s *Source) Run(ctx context.Context, period time.Duration) error {
+func (s *Source) Run(ctx context.Context, period time.Duration) {
 	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-ticker.C:
 			if _, err := s.Owners(ctx); err != nil {
 				slog.Warn("refreshing owners failed", "url", s.url, "error", err)

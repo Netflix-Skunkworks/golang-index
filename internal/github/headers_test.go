@@ -28,7 +28,7 @@ func TestOwnerHeaderClient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		defer resp.Body.Close()
 		return rt.last.Header.Get("x-host")
 	}
 
